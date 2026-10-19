@@ -1,6 +1,6 @@
 # NCAAF Champion ML Predictor
 
-Static and Streamlit web app for exploring machine-learning champion predictions. The static dashboard includes weekly history from 2014 forward, 16 weekly models and baselines, calibrated game probabilities, era-aware CFP selection models, opponent-adjusted play efficiency, forecast uncertainty, team dossiers, historical replay, weekly reports, a model laboratory, a rules-aware interactive playoff bracket, live scores with in-game win probability, and a Decision Center for explanations, conference races, availability, scenarios, alerts, drift, provenance, and API access.
+Static and Streamlit web app for exploring machine-learning champion predictions. The static dashboard includes weekly history from 2014 forward, 16 weekly models and baselines, calibrated game probabilities, era-aware CFP selection models, opponent-adjusted play efficiency, forecast uncertainty, team dossiers, historical replay, weekly reports, a model laboratory, a rules-aware interactive playoff bracket, live scores with event-level win-probability movement, and a Decision Center for explanations, conference races, availability, scenarios, alerts, drift, provenance, and API access. The Forecast Lab adds a rolling model tournament, adaptive ensemble weights, playoff leverage, a committee field forecast, uncertainty decomposition, frozen as-of comparisons, roster source gates, and release observability.
 
 ## Run locally
 
@@ -66,12 +66,17 @@ The Worker exposes read-only, versioned JSON endpoints:
 
 ```text
 GET /api/v1
-GET /api/v1/forecast?season=2026&week=7&limit=25
-GET /api/v1/rankings?season=2026&week=7&limit=25&model=Weekly%20ML%20Ensemble
-GET /api/v1/teams/Georgia?season=2026&week=7
-GET /api/v1/weekly-report?season=2026&week=7
-GET /api/v1/models?season=2026&week=7
-GET /api/v1/conference-races?season=2026&week=7
+GET /api/v1/forecast?season=2026&week=8&limit=25
+GET /api/v1/rankings?season=2026&week=8&limit=25&model=Weekly%20ML%20Ensemble
+GET /api/v1/teams/Georgia?season=2026&week=8
+GET /api/v1/weekly-report?season=2026&week=8
+GET /api/v1/models?season=2026&week=8
+GET /api/v1/conference-races?season=2026&week=8
+GET /api/v1/tournament
+GET /api/v1/leverage
+GET /api/v1/backtest
+GET /api/v1/committee
+GET /api/v1/observability
 GET /api/v1/health
 ```
 

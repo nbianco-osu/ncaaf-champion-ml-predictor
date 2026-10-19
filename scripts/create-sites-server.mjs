@@ -225,6 +225,52 @@ function calculateLiveWinProbability(competitors, status, situation) {
   };
 }
 
+async function fetchImpactTimeline(game) {
+  if (game.statusType !== "STATUS_IN_PROGRESS" || !game.id) return [];
+  try {
+    const response = await fetch("https://site.api.espn.com/apis/site/v2/sports/football/college-football/summary?event=" + encodeURIComponent(game.id), {
+      headers: { "accept": "application/json", "user-agent": "Mozilla/5.0" },
+    });
+    if (!response.ok) return [];
+    const payload = await response.json();
+    const home = game.competitors.find((team) => team.homeAway === "home");
+    const away = game.competitors.find((team) => team.homeAway === "away");
+    if (!home || !away) return [];
+    const notable = (payload.plays || []).filter((play) => play.scoringPlay || /intercept|fumble|turnover on downs/i.test(play.text || ""));
+    const points = [{ sequence: 0, label: "Kickoff", period: 1, clock: "15:00", homeScore: 0, awayScore: 0, homeProbability: 0.5 }];
+    for (const [index, play] of notable.entries()) {
+      const competitors = [
+        { ...away, score: Number(play.awayScore || 0) },
+        { ...home, score: Number(play.homeScore || 0) },
+      ];
+      const estimate = calculateLiveWinProbability(
+        competitors,
+        { type: { name: "STATUS_IN_PROGRESS" }, period: Number(play.period?.number || 1), displayClock: play.clock?.displayValue || "0:00" },
+        { possession: play.team?.id || play.start?.team?.id || null },
+      );
+      points.push({
+        sequence: index + 1,
+        label: play.text || "Game event",
+        period: Number(play.period?.number || 1),
+        clock: play.clock?.displayValue || "0:00",
+        homeScore: Number(play.homeScore || 0),
+        awayScore: Number(play.awayScore || 0),
+        homeProbability: estimate?.home ?? 0.5,
+      });
+    }
+    if (game.liveWinProbability) points.push({
+      sequence: points.length, label: game.situation?.lastPlay || "Current game state",
+      period: Number(payload.header?.competitions?.[0]?.status?.period || 1),
+      clock: payload.header?.competitions?.[0]?.status?.displayClock || "0:00",
+      homeScore: Number(home.score || 0), awayScore: Number(away.score || 0),
+      homeProbability: game.liveWinProbability.home,
+    });
+    return points.slice(-14);
+  } catch {
+    return [];
+  }
+}
+
 async function fetchScores() {
   try {
     const response = await fetch(SCOREBOARD_URL, {
@@ -239,10 +285,12 @@ async function fetchScores() {
     }
 
     const payload = await response.json();
+    const games = (payload.events || []).map(normalizeGame);
+    await Promise.all(games.map(async (game) => { game.impactTimeline = await fetchImpactTimeline(game); }));
     return {
       updatedAt: new Date().toISOString(),
       source: SCOREBOARD_URL,
-      games: (payload.events || []).map(normalizeGame),
+      games,
     };
   } catch (error) {
     return fetchCoreScores();
@@ -820,6 +868,11 @@ function healthApi() {
   }, core));
 }
 
+function contractApi(key) {
+  const core = embeddedJson("/data/app-core.json");
+  return publicJsonResponse(apiEnvelope(core[key] || null, core));
+}
+
 function publicApiResponse(request, url) {
   requireMethod(request, ["GET"]);
   if (url.pathname === "/api/v1") {
@@ -832,6 +885,11 @@ function publicApiResponse(request, url) {
         "/api/v1/weekly-report",
         "/api/v1/models",
         "/api/v1/conference-races",
+        "/api/v1/tournament",
+        "/api/v1/leverage",
+        "/api/v1/backtest",
+        "/api/v1/committee",
+        "/api/v1/observability",
         "/api/v1/health",
       ],
     });
@@ -842,6 +900,11 @@ function publicApiResponse(request, url) {
   if (url.pathname === "/api/v1/weekly-report") return weeklyReportApi(url);
   if (url.pathname === "/api/v1/models") return modelsApi(url);
   if (url.pathname === "/api/v1/conference-races") return conferenceRacesApi(url);
+  if (url.pathname === "/api/v1/tournament") return contractApi("modelTournament");
+  if (url.pathname === "/api/v1/leverage") return contractApi("playoffLeverage");
+  if (url.pathname === "/api/v1/backtest") return contractApi("asOfBacktest");
+  if (url.pathname === "/api/v1/committee") return contractApi("committeeForecast");
+  if (url.pathname === "/api/v1/observability") return contractApi("releaseObservability");
   if (url.pathname === "/api/v1/health") return healthApi();
   throw new ApiError(404, "API route not found.");
 }

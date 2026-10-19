@@ -22,6 +22,7 @@
           <a href="#weekly" data-route="weekly">Weekly history</a>
           <a href="#report" data-route="report">Weekly report</a>
           <a href="#decision" data-route="decision">Decision center</a>
+          <a href="#forecast" data-route="forecast">Forecast lab</a>
           <a href="#replay" data-route="replay">Replay</a>
           <a href="#models" data-route="models">Models</a>
           <a href="#lab" data-route="lab">Model lab</a>
@@ -407,6 +408,33 @@
           <section class="panel-grid">
             <article class="panel wide"><div class="panel-head"><div><p class="small-label">Reproducible release</p><h3>Forecast provenance</h3></div></div><div id="provenanceDetails" class="provenance-grid"></div></article>
             <article class="panel"><div class="panel-head"><div><p class="small-label">Read-only integration</p><h3>Public API</h3></div></div><div id="apiEndpoints" class="api-endpoints"></div></article>
+          </section>
+        </section>
+
+        <section class="forecast-workspace" data-view="forecast">
+          <section class="panel forecast-lead">
+            <div class="panel-head"><div><p class="small-label">Personal command view</p><h3>Contender home</h3></div><label class="compact-control">Team<select id="forecastTeam"></select></label></div>
+            <div id="contenderHome" class="contender-home"></div>
+          </section>
+          <section class="panel-grid">
+            <article class="panel wide"><div class="panel-head"><div><p class="small-label">Rolling evaluation</p><h3>Model tournament</h3></div><label class="compact-control">Rank by<select id="tournamentMetric"><option value="tournamentScore">Overall score</option><option value="meanChampionNll">Champion NLL</option><option value="top3Rate">Top-3 coverage</option><option value="meanBrierScore">Brier score</option></select></label></div><div id="tournamentBoard" class="forecast-table"></div></article>
+            <article class="panel"><div class="panel-head"><div><p class="small-label">Adaptive ensemble</p><h3>Weighted forecast</h3></div></div><div id="adaptiveForecast" class="rank-list"></div></article>
+          </section>
+          <section class="panel-grid">
+            <article class="panel wide"><div class="panel-head"><div><p class="small-label">Scenario sensitivity</p><h3>Playoff leverage path</h3></div><span class="model-chip" id="leverageSummary">-</span></div><div id="leverageGames" class="leverage-list"></div></article>
+            <article class="panel"><div class="panel-head"><div><p class="small-label">Selection model</p><h3>Committee forecast</h3></div></div><div id="committeeBoard" class="committee-board"></div></article>
+          </section>
+          <section class="panel-grid">
+            <article class="panel wide"><div class="panel-head"><div><p class="small-label">Forecast variance</p><h3>Uncertainty decomposition</h3></div></div><div id="uncertaintyBoard" class="uncertainty-board"></div></article>
+            <article class="panel"><div class="panel-head"><div><p class="small-label">Roster intelligence</p><h3>Source gate</h3></div></div><div id="sourceGate" class="source-gate"></div></article>
+          </section>
+          <section class="panel">
+            <div class="panel-head"><div><p class="small-label">Frozen as-of evaluation</p><h3>Backtest comparison</h3></div><div class="compare-controls"><label>Model A<select id="backtestModelA"></select></label><label>Model B<select id="backtestModelB"></select></label></div></div>
+            <div id="backtestComparison" class="backtest-comparison"></div>
+          </section>
+          <section class="panel-grid">
+            <article class="panel wide"><div class="panel-head"><div><p class="small-label">Release controls</p><h3>Observability and rollback</h3></div><span class="health-status" id="releaseStatus">-</span></div><div id="operationsBoard" class="operations-board"></div></article>
+            <article class="panel"><div class="panel-head"><div><p class="small-label">Developer access</p><h3>API reference</h3></div></div><div id="apiDocs" class="api-docs"></div></article>
           </section>
         </section>
 

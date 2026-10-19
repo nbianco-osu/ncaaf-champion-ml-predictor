@@ -474,16 +474,85 @@ function renderModelLab() {
   document.getElementById("modelLabTable").innerHTML = `<div class="diagnostic-row lab-head"><strong>Team</strong><span>Model A</span><span>Model B</span><span>Gap</span><span>Leader</span></div>${rows.map((row) => `<div class="diagnostic-row"><strong>${row.team}</strong><span>${fmtPct(row.a)}</span><span>${fmtPct(row.b)}</span><span>${fmtSigned((row.a-row.b)*100)} pts</span><span>${row.a>=row.b?"A":"B"}</span></div>`).join("")}`;
 }
 
+function selectedForecastTeam() {
+  return document.getElementById("forecastTeam")?.value || currentSeason().records[0]?.Team;
+}
+
+function renderContenderHome() {
+  const team = selectedForecastTeam();
+  const record = currentSeason().records.find((row) => row.Team === team) || currentSeason().records[0];
+  const leverage = state.data.playoffLeverage?.teams?.find((row) => row.team === record.Team);
+  const committee = state.data.committeeForecast?.teams?.find((row) => row.team === record.Team);
+  const uncertainty = state.data.uncertaintyDecomposition?.teams?.find((row) => row.team === record.Team);
+  const game = leverage?.highestLeverageGame;
+  const logo = logoUrl(record.Team);
+  document.getElementById("contenderHome").innerHTML = `<div class="contender-identity">${logo ? `<img src="${logo}" alt="" />` : ""}<div><span>Forecast #${record.mlPredictedRank || record.predictedRank}</span><strong>${record.Team}</strong><p>${record.RECORD || "Record unavailable"}</p></div></div><div class="contender-metrics"><div><span>Title</span><strong>${fmtPct(record.mlChampionProbability)}</strong></div><div><span>CFP</span><strong>${fmtPct(record["CFP Selection Probability"])}</strong></div><div><span>Committee</span><strong>${committee?.status || "-"}</strong></div><div><span>Uncertainty</span><strong>${uncertainty?.dominantDriver?.replace(/([A-Z])/g, " $1") || "-"}</strong></div></div><div class="contender-next"><span>Highest leverage</span><strong>${game ? `Week ${game.week} vs ${game.opponent}` : "No remaining schedule game"}</strong><p>${game ? `${fmtPct(game.titleAfterWin)} title odds after a win; ${fmtPct(game.titleAfterLoss)} after a loss.` : "Current baseline forecast is shown."}</p></div>`;
+}
+
+function renderTournament() {
+  const tournament = state.data.modelTournament || {};
+  const metric = document.getElementById("tournamentMetric").value;
+  const higher = metric === "top3Rate";
+  const rows = [...(tournament.leaderboard || [])].sort((a, b) => higher ? Number(b[metric]) - Number(a[metric]) : Number(a[metric]) - Number(b[metric]));
+  const metricValue = (row) => metric === "top3Rate" ? fmtPct(row[metric]) : fmtDecimal(row[metric], 3);
+  document.getElementById("tournamentBoard").innerHTML = `<div class="forecast-table-row forecast-table-head"><span>Model</span><span>Status</span><span>Weight</span><span>Metric</span><span>Current pick</span></div>${rows.map((row) => `<div class="forecast-table-row"><strong>${row.model}</strong><span class="status-pill ${row.status}">${row.status}</span><span>${fmtPct(row.weight)}</span><span>${metricValue(row)}</span><span>${row.currentLeader || "-"}</span></div>`).join("")}`;
+  document.getElementById("adaptiveForecast").innerHTML = (tournament.adaptiveForecast || []).slice(0, 8).map((row, index) => `<div class="rank-row"><b>${index + 1}</b>${logoUrl(row.team) ? `<img src="${logoUrl(row.team)}" alt="" />` : ""}<strong>${row.team}</strong><span>${fmtPct(row.probability)}</span></div>`).join("");
+}
+
+function renderLeverage() {
+  const row = state.data.playoffLeverage?.teams?.find((item) => item.team === selectedForecastTeam());
+  document.getElementById("leverageSummary").textContent = row ? `${fmtPct(row.baselineTitleProbability)} title · ${fmtPct(row.baselineCfpProbability)} CFP` : "Unavailable";
+  document.getElementById("leverageGames").innerHTML = row?.games?.length ? row.games.map((game) => `<div class="leverage-row"><div><span>Week ${game.week} · ${game.location === "home" ? "Home" : "Away"}</span><strong>${game.opponent}</strong></div><div><span>Win probability</span><b>${fmtPct(game.winProbability)}</b></div><div class="outcome win"><span>Win</span><b>${fmtPct(game.titleAfterWin)}</b><small>title</small></div><div class="outcome loss"><span>Loss</span><b>${fmtPct(game.titleAfterLoss)}</b><small>title</small></div><div><span>CFP swing</span><b>${fmtSigned(game.cfpSwing * 100)} pts</b>${game.mustWin ? `<small class="must-win">Must win</small>` : ""}</div></div>`).join("") : `<p class="muted">No remaining games are available for this contender.</p>`;
+}
+
+function renderCommitteeForecast() {
+  document.getElementById("committeeBoard").innerHTML = (state.data.committeeForecast?.teams || []).slice(0, 16).map((row) => `<div class="committee-row ${row.rank > 12 ? "outside" : ""}"><b>${row.rank}</b><strong>${row.team}</strong><span>${fmtPct(row.selectionProbability)}</span><em>${row.status}</em></div>`).join("");
+}
+
+function renderUncertaintyDecomposition() {
+  const row = state.data.uncertaintyDecomposition?.teams?.find((item) => item.team === selectedForecastTeam());
+  const labels = { modelDisagreement: "Model disagreement", scheduleVolatility: "Schedule volatility", selectionUncertainty: "Selection uncertainty", dataCoverage: "Data coverage" };
+  document.getElementById("uncertaintyBoard").innerHTML = row ? Object.entries(row.components).map(([key, value], index) => `<div class="uncertainty-component"><span>${labels[key] || key}</span><div><i style="width:${Math.max(2, value * 100)}%;background:${chartColors[index]}"></i></div><strong>${fmtPct(value)}</strong></div>`).join("") : `<p class="muted">No decomposition is available.</p>`;
+  const gate = state.data.rosterAvailability?.sourceGate || {};
+  document.getElementById("sourceGate").innerHTML = `<div class="gate-state"><strong>${state.data.rosterAvailability?.appliedToPredictions ? "Active" : "Neutral fallback"}</strong><span>${state.data.rosterAvailability?.policy || "No policy available."}</span></div><dl><div><dt>Minimum confidence</dt><dd>${fmtPct(gate.minimumConfidence)}</dd></div><div><dt>Maximum age</dt><dd>${gate.maximumAgeHours || "-"} hours</dd></div><div><dt>Quarantined</dt><dd>${gate.rejectedReports || 0}</dd></div></dl><p>${gate.quarantinePolicy || ""}</p>`;
+}
+
+function renderBacktestComparison() {
+  const summaries = state.data.asOfBacktest?.modelSummaries || [];
+  const selects = [document.getElementById("backtestModelA"), document.getElementById("backtestModelB")];
+  if (!selects[0].options.length) {
+    const options = summaries.map((row) => `<option value="${row.model}">${row.model}</option>`).join("");
+    selects.forEach((select) => { select.innerHTML = options; });
+    selects[0].value = summaries.some((row) => row.model === "Weekly ML Ensemble") ? "Weekly ML Ensemble" : summaries[0]?.model;
+    selects[1].value = summaries.some((row) => row.model === "Weekly Forward Stacker") ? "Weekly Forward Stacker" : summaries[1]?.model || summaries[0]?.model;
+  }
+  const chosen = selects.map((select) => summaries.find((row) => row.model === select.value)).filter(Boolean);
+  document.getElementById("backtestComparison").innerHTML = chosen.map((row, index) => `<article><span>Model ${index ? "B" : "A"}</span><h4>${row.model}</h4><div><p><b>${fmtPct(row.top1Rate)}</b><span>Top-1</span></p><p><b>${fmtPct(row.top3Rate)}</b><span>Top-3</span></p><p><b>${fmtDecimal(row.meanChampionRank, 2)}</b><span>Mean rank</span></p><p><b>${fmtDecimal(row.meanChampionNll, 3)}</b><span>NLL</span></p></div></article>`).join("");
+}
+
+function renderOperations() {
+  const release = state.data.releaseObservability || {};
+  const status = document.getElementById("releaseStatus");
+  status.textContent = release.releaseReady ? "Release ready" : "Hold release";
+  status.classList.toggle("needs-attention", !release.releaseReady);
+  document.getElementById("operationsBoard").innerHTML = `<div class="release-gates">${(release.gates || []).map((gate) => `<div><span class="gate-dot ${gate.status}"></span><strong>${gate.name}</strong><p>${gate.detail}</p></div>`).join("")}</div><div class="rollback-note"><span>Recommendation</span><strong>${release.rollbackRecommendation || "-"}</strong><p>Rollback target: ${release.rollbackTarget || "-"}</p></div>`;
+  document.getElementById("apiDocs").innerHTML = (state.data.publicApi?.dynamicEndpoints || []).filter((row) => row.path.startsWith("/api/v1")).map((row) => `<a href="${row.path}" target="_blank" rel="noreferrer"><code>${row.method} ${row.path}</code><span>${row.payload}</span></a>`).join("");
+}
+
+function renderForecastLab() {
+  renderContenderHome(); renderTournament(); renderLeverage(); renderCommitteeForecast(); renderUncertaintyDecomposition(); renderBacktestComparison(); renderOperations();
+}
+
 function reportText() {
   const report = state.data.weeklyReport || {};
-  return `${report.season} Week ${report.week}: ${report.leader} leads at ${fmtPct(report.leaderProbability)}. Biggest risers: ${(report.biggestRisers || []).map((row) => `${row.team} ${fmtSigned(row.change*100)} pts`).join(", ")}. Projected field: ${(report.projectedField || []).map((row) => `${row.seed}. ${row.team}`).join(", ")}.`;
+  return `${report.narrative || `${report.season} Week ${report.week}: ${report.leader} leads at ${fmtPct(report.leaderProbability)}.`} Biggest risers: ${(report.biggestRisers || []).map((row) => `${row.team} ${fmtSigned(row.change*100)} pts`).join(", ")}. Projected field: ${(report.projectedField || []).map((row) => `${row.seed}. ${row.team}`).join(", ")}.`;
 }
 
 function renderWeeklyReport() {
   const report = state.data.weeklyReport || {};
   document.getElementById("reportWeekLabel").textContent = `${report.season || "-"} week ${report.week || "-"}`;
   document.getElementById("reportHeadline").textContent = report.leader ? `${report.leader} leads the title forecast` : "Forecast report";
-  document.getElementById("weeklyReport").innerHTML = `<div class="report-stat"><span>Leader</span><strong>${report.leader || "-"}</strong><b>${fmtPct(report.leaderProbability)}</b></div><div><h4>Biggest risers</h4>${(report.biggestRisers || []).map((row) => `<p><strong>${row.team}</strong><span>${fmtSigned(row.change*100)} pts · ${fmtPct(row.probability)}</span></p>`).join("")}</div><div><h4>Biggest fallers</h4>${(report.biggestFallers || []).map((row) => `<p><strong>${row.team}</strong><span>${fmtSigned(row.change*100)} pts · ${fmtPct(row.probability)}</span></p>`).join("")}</div>`;
+  document.getElementById("weeklyReport").innerHTML = `<p class="report-narrative">${report.narrative || "The latest weekly forecast is ready."}</p><div class="report-stat"><span>Leader</span><strong>${report.leader || "-"}</strong><b>${fmtPct(report.leaderProbability)}</b></div><div><h4>Biggest risers</h4>${(report.biggestRisers || []).map((row) => `<p><strong>${row.team}</strong><span>${fmtSigned(row.change*100)} pts · ${fmtPct(row.probability)}</span></p>`).join("")}</div><div><h4>Model disagreements</h4>${(report.modelDisagreements || []).filter((row) => row.differsFromProduction).slice(0, 3).map((row) => `<p><strong>${row.model.replace("Weekly ", "")}</strong><span>${row.leader} · ${fmtPct(row.probability)}</span></p>`).join("") || `<p><span>All leading models agree.</span></p>`}</div>`;
   document.getElementById("reportField").innerHTML = fieldMarkup(report.projectedField || []);
   const votes = state.data.predictionAudit?.votes || [];
   document.getElementById("reportVotes").innerHTML = votes.map((row) => `<div class="model-row"><strong>${row.team}</strong><span>${row.votes} votes</span></div>`).join("");
@@ -981,7 +1050,7 @@ function teamOptions() {
 }
 
 function populateTeamControls() {
-  const ids = ["scenarioTeam", "researchTeam", "metricsTeam", "watchTeam", "teamPageSelect", "decisionTeam"];
+  const ids = ["scenarioTeam", "researchTeam", "metricsTeam", "watchTeam", "teamPageSelect", "decisionTeam", "forecastTeam"];
   ids.forEach((id) => {
     const select = document.getElementById(id);
     const prior = select.value;
@@ -1187,7 +1256,7 @@ function setView(view) {
     state.teamPage = decoded.slice(5);
     view = "team";
   }
-  const allowed = ["overview", "team", "weekly", "report", "decision", "replay", "models", "lab", "simulator", "scores", "data"];
+  const allowed = ["overview", "team", "weekly", "report", "decision", "forecast", "replay", "models", "lab", "simulator", "scores", "data"];
   state.currentView = allowed.includes(view) ? view : "overview";
   document.querySelector("main").dataset.activeView = state.currentView;
   document.querySelectorAll("[data-route]").forEach((item) => item.classList.toggle("is-active", item.dataset.route === state.currentView));
@@ -1369,6 +1438,16 @@ function liveImpactMarkup(game, away, home) {
   return `<div class="live-impact"><span>${focus.Team} live win · title forecast</span><strong>${fmtPct(gameOdds)} · ${fmtPct(base)} → ${fmtPct(Math.max(.001, Math.min(.95, base + shift)))}</strong><small>${game.situation?.downDistance || live?.method || "Score-based estimate"}${game.situation?.lastPlay ? ` · ${game.situation.lastPlay}` : ""}</small></div>`;
 }
 
+function impactTimelineMarkup(game, away, home) {
+  const rows = game.impactTimeline || [];
+  if (rows.length < 2) return "";
+  const width = 320, height = 92, pad = 9;
+  const x = (index) => pad + index / Math.max(1, rows.length - 1) * (width - pad * 2);
+  const y = (value) => pad + (1 - Number(value)) * (height - pad * 2);
+  const points = rows.map((row, index) => `${x(index)},${y(row.homeProbability)}`).join(" ");
+  return `<div class="live-timeline"><div><span>${away.shortName || away.name}</span><strong>Live win probability</strong><span>${home.shortName || home.name}</span></div><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Live win probability movement"><line x1="${pad}" y1="${y(.5)}" x2="${width-pad}" y2="${y(.5)}"/><polyline points="${points}"/>${rows.map((row, index) => `<circle cx="${x(index)}" cy="${y(row.homeProbability)}" r="3"><title>${row.label}: ${home.shortName || home.name} ${fmtPct(row.homeProbability)}</title></circle>`).join("")}</svg></div>`;
+}
+
 function renderScores() {
   const container = document.getElementById("scoresGrid");
   const status = document.getElementById("scoresStatus");
@@ -1399,6 +1478,7 @@ function renderScores() {
             <strong>${fmtScore(home.score)}</strong>
           </div>
           ${liveImpactMarkup(game, away, home)}
+          ${impactTimelineMarkup(game, away, home)}
           <p>${game.venue || "Venue TBD"}${game.broadcast ? ` - ${game.broadcast}` : ""}</p>
         </article>
       `;
@@ -1425,6 +1505,7 @@ function scoreCard(game) {
         <span>${home.rank ? `${home.rank} ` : ""}${home.shortName || home.name || home.team || "Home"}</span>
         <strong>${fmtScore(home.score)}</strong>
       </div>
+      ${impactTimelineMarkup(game, away, home)}
       <p>${game.venue || "Venue TBD"}${game.broadcast ? ` - ${game.broadcast}` : ""}</p>
     </article>
   `;
@@ -1526,6 +1607,7 @@ function renderAll() {
   renderModelLab();
   renderWeeklyReport();
   renderDecisionCenter();
+  renderForecastLab();
   renderReplay();
   renderScenarioBuilder();
   renderPlayoffBracket();
@@ -1604,6 +1686,9 @@ async function init() {
   document.getElementById("researchTeam").addEventListener("change", renderResearch);
   document.getElementById("metricsTeam").addEventListener("change", renderAdvancedMetrics);
   document.getElementById("decisionTeam").addEventListener("change", renderDecisionCenter);
+  document.getElementById("forecastTeam").addEventListener("change", renderForecastLab);
+  document.getElementById("tournamentMetric").addEventListener("change", renderTournament);
+  ["backtestModelA", "backtestModelB"].forEach((id) => document.getElementById(id).addEventListener("change", renderBacktestComparison));
   document.getElementById("teamPageSelect").addEventListener("change", (event) => {
     state.teamPage = event.target.value;
     renderTeamPage();

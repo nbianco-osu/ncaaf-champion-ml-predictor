@@ -32,7 +32,7 @@ if (changelog.some((week) => week.teamChanges.some((team) => requiredEffects.som
 if (changelog.some((week) => week.teamChanges.some((team) => Math.abs(team.explanation?.decompositionResidual || 0) > 1e-10))) {
   failures.push("Prediction-change effects do not reconcile to the probability change.");
 }
-if (data.rosterAvailability?.contractVersion !== "roster-availability-v1") failures.push("Roster-availability contract is missing.");
+if (data.rosterAvailability?.contractVersion !== "roster-availability-v2" || !data.rosterAvailability?.sourceGate?.quarantinePolicy) failures.push("Roster-availability source gate is missing.");
 if (data.rosterAvailability?.feedStatus === "neutral-fallback" && records.some((row) => row["Roster Availability Adjustment"] !== 0)) {
   failures.push("Neutral roster fallback must not alter predictions.");
 }
@@ -48,7 +48,13 @@ for (const name of ["Weekly Bayesian Logistic", "Weekly Elo Rating", "Weekly For
 }
 if (!data.ensembleMetadata?.stacking?.leakagePolicy) failures.push("Forward-stacking leakage policy is missing.");
 if (!data.meta?.lineage?.artifacts?.weeklySnapshotHash || !data.meta?.lineage?.sources?.length) failures.push("Source lineage is incomplete.");
-if (data.publicApi?.contractVersion !== "ncaaf-public-data-v2" || !data.publicApi?.staticData?.length) failures.push("Public API metadata is missing.");
+if (data.publicApi?.contractVersion !== "ncaaf-public-data-v3" || !data.publicApi?.staticData?.length) failures.push("Public API metadata is missing.");
+if (!data.modelTournament?.leaderboard?.length || !data.modelTournament?.adaptiveForecast?.length) failures.push("Model tournament is missing.");
+if (!data.asOfBacktest?.rows?.length || !data.asOfBacktest?.modelSummaries?.length) failures.push("As-of backtesting is missing.");
+if (!data.playoffLeverage?.teams?.length || data.playoffLeverage.teams.some((row) => !Array.isArray(row.games))) failures.push("Playoff leverage contract is missing.");
+if (data.committeeForecast?.teams?.length !== 25 || data.committeeForecast?.fieldSize !== 12) failures.push("Committee forecast is incomplete.");
+if (data.uncertaintyDecomposition?.teams?.length !== 25) failures.push("Uncertainty decomposition is incomplete.");
+if (!data.releaseObservability?.gates?.length || typeof data.releaseObservability?.releaseReady !== "boolean") failures.push("Release observability is missing.");
 if (data.dataQuality?.status !== "healthy") failures.push(`Data quality status is ${data.dataQuality?.status || "missing"}.`);
 
 if (failures.length) {

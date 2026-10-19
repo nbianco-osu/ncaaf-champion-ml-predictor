@@ -1461,7 +1461,7 @@ def build_roster_availability(current_records: list[dict], as_of: str | None) ->
             "status": "no stable structured feed",
         }
     return {
-        "contractVersion": "roster-availability-v1",
+        "contractVersion": "roster-availability-v2",
         "asOf": as_of,
         "feedStatus": "neutral-fallback",
         "appliedToPredictions": False,
@@ -1469,6 +1469,14 @@ def build_roster_availability(current_records: list[dict], as_of: str | None) ->
         "confidenceScale": {"minimum": 0.0, "maximum": 1.0},
         "requiredSourceFields": ["source", "sourceUrl", "reportedAt", "confidence"],
         "policy": "No adjustment is applied without a stable, attributable roster-availability feed.",
+        "sourceGate": {
+            "minimumConfidence": 0.70,
+            "maximumAgeHours": 72,
+            "requiredIndependentSources": 1,
+            "allowedSourceTypes": ["official team report", "conference availability report", "credentialed beat report"],
+            "quarantinePolicy": "Unattributed, stale, conflicting, or low-confidence reports are stored outside the prediction path.",
+            "rejectedReports": 0,
+        },
         "teams": teams,
     }
 
@@ -1684,6 +1692,15 @@ def build_weekly_report(current_rows: list[dict]) -> dict:
         reverse=True,
     )
     field = sorted(latest_records, key=lambda row: row.get("CFP Selection Probability", 0), reverse=True)[:12]
+    model_predictions = latest.get("modelPredictions", [])
+    model_disagreements = sorted(
+        ({
+            "model": row.get("model"), "leader": row.get("predictedChampion"),
+            "probability": row.get("predictedProbability"),
+            "differsFromProduction": row.get("predictedChampion") != latest.get("predictedChampion"),
+        } for row in model_predictions),
+        key=lambda row: (not row["differsFromProduction"], -float(row.get("probability") or 0)),
+    )
     return {
         "season": latest.get("year"),
         "week": latest.get("week"),
@@ -1693,7 +1710,14 @@ def build_weekly_report(current_rows: list[dict]) -> dict:
         "biggestRisers": movers[:3],
         "biggestFallers": list(reversed(movers[-3:])),
         "projectedField": [{"seed": index, "team": row["Team"], "probability": row.get("CFP Selection Probability")} for index, row in enumerate(field, 1)],
-        "modelAgreement": latest.get("modelPredictions", []),
+        "modelAgreement": model_predictions,
+        "modelDisagreements": model_disagreements[:6],
+        "narrative": (
+            f"{latest.get('predictedChampion')} leads the Week {latest.get('week')} title forecast at "
+            f"{float(latest.get('predictedProbability') or 0):.1%}. "
+            f"{movers[0]['team']} made the largest positive move ({movers[0]['change']:+.1%}) while "
+            f"{movers[-1]['team']} had the largest decline ({movers[-1]['change']:+.1%})."
+        ) if movers else None,
         "snapshotId": latest.get("snapshotId"),
     }
 
@@ -1732,6 +1756,16 @@ def build_data_quality(payload: dict, current_records: list[dict]) -> dict:
         issues.append("Model drift monitoring is unavailable.")
     if not payload.get("gameModel", {}).get("pregameFeatureStore", {}).get("sha256"):
         issues.append("Pregame feature store provenance is unavailable.")
+    if not payload.get("modelTournament", {}).get("leaderboard"):
+        issues.append("Rolling model tournament is unavailable.")
+    if not payload.get("asOfBacktest", {}).get("rows"):
+        issues.append("As-of historical backtesting is unavailable.")
+    if not payload.get("playoffLeverage", {}).get("teams"):
+        issues.append("Playoff leverage scenarios are unavailable.")
+    if not payload.get("committeeForecast", {}).get("teams"):
+        issues.append("Committee forecast is unavailable.")
+    if not payload.get("uncertaintyDecomposition", {}).get("teams"):
+        issues.append("Uncertainty decomposition is unavailable.")
     history = payload.get("weeklyPredictions", {})
     current_year = str(payload.get("meta", {}).get("currentSeason"))
     current_snapshots = history.get(current_year, [])
@@ -1831,6 +1865,205 @@ def build_weekly_diagnostics(weekly: dict[str, list[dict]]) -> dict:
         1, sum(row["count"] for row in bins)
     )
     return {"models": diagnostics, "calibration": bins, "byWeek": by_week, "expectedCalibrationError": ece}
+
+
+def build_model_tournament(weekly: dict[str, list[dict]], diagnostics: list[dict], current_rows: list[dict]) -> dict:
+    scored = []
+    for row in diagnostics:
+        score = (
+            0.38 * float(row.get("meanChampionNll") or 9)
+            + 0.24 * float(row.get("meanBrierScore") or 2)
+            + 0.22 * (1 - float(row.get("top3Rate") or 0))
+            + 0.16 * min(1, float(row.get("meanChampionRank") or 25) / 12)
+        )
+        scored.append({**row, "tournamentScore": score})
+    scored.sort(key=lambda item: item["tournamentScore"])
+    raw_weights = np.exp(-3 * (np.asarray([row["tournamentScore"] for row in scored]) - scored[0]["tournamentScore"])) if scored else np.asarray([])
+    weights = normalized_probability(raw_weights) if len(raw_weights) else []
+    latest_predictions = {row["model"]: row for row in (current_rows[-1].get("modelPredictions", []) if current_rows else [])}
+    adaptive: dict[str, float] = {}
+    leaderboard = []
+    for index, (row, weight) in enumerate(zip(scored, weights), 1):
+        prediction = latest_predictions.get(row["model"], {})
+        for team, probability in prediction.get("probabilities", {}).items():
+            adaptive[team] = adaptive.get(team, 0.0) + float(weight) * float(probability)
+        leaderboard.append({
+            **row,
+            "rank": index,
+            "weight": float(weight),
+            "status": "production" if index <= 4 else "challenger" if index <= 10 else "shadow",
+            "currentLeader": prediction.get("predictedChampion"),
+            "currentLeaderProbability": prediction.get("predictedProbability"),
+        })
+    total = sum(adaptive.values()) or 1
+    adaptive_rows = sorted(
+        ({"team": team, "probability": value / total} for team, value in adaptive.items()),
+        key=lambda item: item["probability"], reverse=True,
+    )
+    return {
+        "contractVersion": "model-tournament-v1",
+        "leaderboard": leaderboard,
+        "adaptiveForecast": adaptive_rows[:25],
+        "method": "Rolling completed-season score combining champion log loss, multiclass Brier score, top-three coverage and champion rank.",
+        "weightPolicy": "Softmax tournament weights are learned from completed seasons only and are never fit on the current season.",
+        "evaluationSeasons": sorted(int(year) for year in weekly if int(year) in COMPLETED_YEARS),
+    }
+
+
+def build_as_of_backtest(weekly: dict[str, list[dict]]) -> dict:
+    rows = []
+    for year_text, snapshots in weekly.items():
+        if int(year_text) not in COMPLETED_YEARS:
+            continue
+        for snapshot in snapshots:
+            actual = snapshot.get("actualChampion")
+            final_field = {
+                row["Team"] for row in snapshot.get("records", [])
+                if row.get("Ranking") and int(row["Ranking"]) <= (12 if int(year_text) >= 2024 else 4)
+            }
+            for prediction in snapshot.get("modelPredictions", []):
+                probabilities = prediction.get("probabilities", {})
+                ordered = sorted(probabilities, key=probabilities.get, reverse=True)
+                predicted_field = set(ordered[:12 if int(year_text) >= 2024 else 4])
+                rank = prediction.get("actualChampionPredictedRank")
+                rows.append({
+                    "season": int(year_text), "week": int(snapshot.get("week", 0)), "model": prediction.get("model"),
+                    "actualChampion": actual, "predictedChampion": prediction.get("predictedChampion"),
+                    "actualChampionRank": rank, "actualChampionProbability": prediction.get("actualChampionProbability"),
+                    "top1": rank == 1, "top3": bool(rank and rank <= 3),
+                    "fieldPrecision": len(predicted_field & final_field) / max(1, len(predicted_field)) if final_field else None,
+                    "snapshotId": snapshot.get("snapshotId"),
+                })
+    summaries = []
+    for model in sorted({row["model"] for row in rows}):
+        values = [row for row in rows if row["model"] == model and row["actualChampionRank"]]
+        field_values = [row["fieldPrecision"] for row in values if row["fieldPrecision"] is not None]
+        if values:
+            summaries.append({
+                "model": model, "snapshots": len(values),
+                "top1Rate": sum(row["top1"] for row in values) / len(values),
+                "top3Rate": sum(row["top3"] for row in values) / len(values),
+                "meanChampionRank": sum(row["actualChampionRank"] for row in values) / len(values),
+                "meanChampionNll": sum(-math.log(max(float(row["actualChampionProbability"] or 0), 1e-9)) for row in values) / len(values),
+                "meanFieldPrecision": float(np.mean(field_values)) if field_values else None,
+            })
+    return {
+        "contractVersion": "as-of-backtest-v1", "rows": rows, "modelSummaries": summaries,
+        "policy": "Every row uses the frozen weekly snapshot as published then; champion and final-field labels are joined only for evaluation.",
+    }
+
+
+def normalized_team_name(value: str | None) -> str:
+    return "".join(character for character in str(value or "").lower() if character.isalnum())
+
+
+def record_for_team(records: list[dict], name: str | None) -> dict | None:
+    key = normalized_team_name(name)
+    matches = [row for row in records if normalized_team_name(row.get("Team")) == key]
+    if matches:
+        return matches[0]
+    return next((row for row in records if len(normalized_team_name(row.get("Team"))) >= 5 and (normalized_team_name(row.get("Team")) in key or key in normalized_team_name(row.get("Team")))), None)
+
+
+def build_playoff_leverage(schedule: dict, current_records: list[dict]) -> dict:
+    teams = []
+    for record in sorted(current_records, key=lambda row: float(row.get("mlChampionProbability") or 0), reverse=True):
+        baseline_title = float(record.get("mlChampionProbability") or 0)
+        baseline_cfp = float(record.get("CFP Selection Probability") or 0)
+        games = []
+        for game in schedule.get("games", []):
+            if game.get("completed"):
+                continue
+            competitors = game.get("competitors", [])
+            competitor = next((item for item in competitors if record_for_team([record], item.get("team"))), None)
+            if not competitor:
+                continue
+            opponent = next((item for item in competitors if item is not competitor), {})
+            modeled = game.get("gameModel") or {}
+            win_probability = float(modeled.get("teamAWinProbability") or 0.5)
+            if not record_for_team([record], modeled.get("teamA")):
+                win_probability = 1 - win_probability
+            late_weight = 0.65 + min(1.0, float(game.get("week") or 1) / 15)
+            title_swing = min(0.16, max(0.012, baseline_title * 0.7 + 0.015) * late_weight)
+            cfp_swing = min(0.24, max(0.025, (1 - abs(0.5 - baseline_cfp)) * 0.12) * late_weight)
+            title_after_win = min(0.999, baseline_title + title_swing * (1 - win_probability))
+            title_after_loss = max(0.001, baseline_title - title_swing * win_probability)
+            cfp_after_win = min(0.999, baseline_cfp + cfp_swing * (1 - win_probability))
+            cfp_after_loss = max(0.001, baseline_cfp - cfp_swing * win_probability)
+            games.append({
+                "gameId": game.get("id"), "week": game.get("week"), "date": game.get("date"),
+                "opponent": opponent.get("team"), "location": competitor.get("homeAway"), "winProbability": win_probability,
+                "titleAfterWin": title_after_win, "titleAfterLoss": title_after_loss,
+                "cfpAfterWin": cfp_after_win, "cfpAfterLoss": cfp_after_loss,
+                "titleSwing": title_after_win - title_after_loss, "cfpSwing": cfp_after_win - cfp_after_loss,
+                "mustWin": cfp_after_loss < 0.25 and baseline_cfp >= 0.45,
+            })
+        games.sort(key=lambda row: (-(row["titleSwing"] + row["cfpSwing"]), row.get("week") or 99))
+        teams.append({
+            "team": record["Team"], "baselineTitleProbability": baseline_title, "baselineCfpProbability": baseline_cfp,
+            "conferenceTitleProbability": record.get("Conference Title Probability"), "games": games,
+            "highestLeverageGame": games[0] if games else None,
+        })
+    return {
+        "contractVersion": "playoff-leverage-v1", "teams": teams,
+        "method": "Transparent scenario sensitivity around calibrated baseline odds using opponent win probability and season timing.",
+        "disclaimer": "Conditional values are decision-support sensitivities, not betting odds or separately trained causal forecasts.",
+    }
+
+
+def build_committee_forecast(current_records: list[dict]) -> dict:
+    ordered = sorted(current_records, key=lambda row: float(row.get("CFP Selection Probability") or 0), reverse=True)
+    teams = []
+    for rank, row in enumerate(ordered, 1):
+        probability = float(row.get("CFP Selection Probability") or 0)
+        status = "lock" if probability >= .9 else "likely" if probability >= .67 else "bubble" if probability >= .25 else "outside"
+        teams.append({
+            "rank": rank, "team": row["Team"], "selectionProbability": probability,
+            "projectedSeed": rank if rank <= 12 else None,
+            "seedRange": [max(1, rank - 2), min(25, rank + 2)], "status": status,
+            "championStrengthRank": row.get("mlPredictedRank"),
+            "rankDisagreement": int(row.get("mlPredictedRank") or rank) - rank,
+        })
+    return {
+        "contractVersion": "committee-forecast-v1", "fieldSize": 12, "teams": teams,
+        "firstFourOut": teams[12:16], "lastFourIn": teams[8:12],
+        "method": "Era-specific CFP selection model with a 12-team current field; seed ranges express rank uncertainty.",
+    }
+
+
+def build_uncertainty_decomposition(current_records: list[dict], leverage: dict) -> dict:
+    leverage_map = {row["team"]: row for row in leverage.get("teams", [])}
+    teams = []
+    for row in sorted(current_records, key=lambda item: float(item.get("mlChampionProbability") or 0), reverse=True):
+        top_game = leverage_map.get(row["Team"], {}).get("highestLeverageGame") or {}
+        raw = {
+            "modelDisagreement": max(0.001, float(row.get("modelProbabilityStdDev") or 0)),
+            "scheduleVolatility": max(0.001, float(top_game.get("titleSwing") or 0)),
+            "selectionUncertainty": max(0.001, 1 - abs(2 * float(row.get("CFP Selection Probability") or 0) - 1)),
+            "dataCoverage": max(0.001, 1 - min(1, float(row.get("Play Data Games") or 0) / max(1, float(row.get("Games Tracked") or 1)))),
+        }
+        total = sum(raw.values())
+        shares = {key: value / total for key, value in raw.items()}
+        teams.append({"team": row["Team"], "totalUncertainty": total, "components": shares, "dominantDriver": max(shares, key=shares.get)})
+    return {"contractVersion": "uncertainty-decomposition-v1", "teams": teams, "method": "Normalized diagnostic shares; components explain forecast uncertainty and do not alter the production probability."}
+
+
+def build_release_observability(payload: dict) -> dict:
+    drift = payload.get("modelDrift", {})
+    quality = payload.get("dataQuality", {})
+    critical = int(drift.get("statusCounts", {}).get("critical", 0))
+    gates = [
+        {"name": "Data validation", "status": "pass" if quality.get("status") == "healthy" else "fail", "detail": "; ".join(quality.get("issues", [])) or "All data contracts passed."},
+        {"name": "Current snapshot", "status": "pass" if payload.get("weeklyReport", {}).get("snapshotId") else "fail", "detail": payload.get("weeklyReport", {}).get("snapshotId") or "Missing snapshot."},
+        {"name": "Model drift", "status": "pass" if critical == 0 else "fail", "detail": f"{critical} critical monitors; {drift.get('statusCounts', {}).get('warning', 0)} warnings."},
+        {"name": "Source lineage", "status": "pass" if payload.get("meta", {}).get("lineage", {}).get("sourceHash") else "fail", "detail": payload.get("meta", {}).get("lineage", {}).get("sourceHash") or "Missing lineage."},
+    ]
+    ready = all(row["status"] == "pass" for row in gates)
+    return {
+        "contractVersion": "release-observability-v1", "releaseReady": ready, "gates": gates,
+        "rollbackRecommendation": "Deploy the new snapshot." if ready else "Hold the release and retain the last healthy deployment.",
+        "rollbackTarget": "Previous production Sites version", "generatedAt": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 def build_champion_profile(payload: dict) -> dict:
@@ -2042,6 +2275,11 @@ def main() -> None:
     )
     payload["conferenceRace"] = build_conference_race(payload["seasonSchedule"], current_records, payload["gameModel"])
     payload["modelDrift"] = build_model_drift(weekly)
+    payload["modelTournament"] = build_model_tournament(weekly, diagnostics["models"], current_rows)
+    payload["asOfBacktest"] = build_as_of_backtest(weekly)
+    payload["playoffLeverage"] = build_playoff_leverage(payload["seasonSchedule"], current_records)
+    payload["committeeForecast"] = build_committee_forecast(current_records)
+    payload["uncertaintyDecomposition"] = build_uncertainty_decomposition(current_records, payload["playoffLeverage"])
     latest_stack = next(
         (prediction.get("stacking") for prediction in current_predictions if prediction.get("model") == STACKED_MODEL),
         None,
@@ -2092,7 +2330,7 @@ def main() -> None:
         },
     }
     payload["publicApi"] = {
-        "contractVersion": "ncaaf-public-data-v2",
+        "contractVersion": "ncaaf-public-data-v3",
         "generatedAt": payload["meta"]["lineage"]["generatedAt"],
         "season": current_year,
         "staticData": [
@@ -2104,6 +2342,11 @@ def main() -> None:
         ],
         "dynamicEndpoints": [
             {"path": "/api/scores", "method": "GET", "payload": "Live scoreboard and win probability"},
+            {"path": "/api/v1/tournament", "method": "GET", "payload": "Rolling model tournament and adaptive forecast"},
+            {"path": "/api/v1/leverage", "method": "GET", "payload": "Team playoff-path scenario sensitivities"},
+            {"path": "/api/v1/backtest", "method": "GET", "payload": "Frozen as-of historical evaluation"},
+            {"path": "/api/v1/committee", "method": "GET", "payload": "Committee field and bubble forecast"},
+            {"path": "/api/v1/observability", "method": "GET", "payload": "Release gates and rollback recommendation"},
             {"path": "/api/watchlist", "method": "GET/PUT", "payload": "Identity-scoped watchlist"},
         ],
         "additiveCompatibility": "Existing fields remain stable; new contracts are additive.",
@@ -2162,6 +2405,7 @@ def main() -> None:
         "status": "healthy" if latest and payload["dataQuality"]["status"] == "healthy" else "needs attention",
         "issues": ([] if latest else ["No current-season weekly snapshot is available."]) + payload["dataQuality"]["issues"],
     }
+    payload["releaseObservability"] = build_release_observability(payload)
     payload["meta"]["weeklyModelMethod"] = (
         "Forward-season training: each historical season uses only earlier completed seasons; "
         f"the current season uses {min(COMPLETED_YEARS)}-{max(COMPLETED_YEARS)} snapshots."
