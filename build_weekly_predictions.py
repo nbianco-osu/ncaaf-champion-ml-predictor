@@ -163,6 +163,7 @@ def norm_name(value: str) -> str:
         "Mississippi State": "Mississippi St",
         "Kentucky Wildcats": "Kentucky",
         "Wake Forest Demon Deacons": "Wake Forest",
+        "Wisconsin Badgers": "Wisconsin",
         "Boise State Broncos": "Boise St",
         "SMU Mustangs": "SMU",
         "Oklahoma State Cowboys": "Oklahoma St",
