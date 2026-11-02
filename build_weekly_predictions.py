@@ -172,6 +172,8 @@ def norm_name(value: str) -> str:
         "Ole Miss Rebels": "Ole Miss",
         "Oregon Ducks": "Oregon",
         "Penn State Nittany Lions": "Penn State",
+        "New Mexico Lobos": "New Mexico",
+        "South Carolina Gamecocks": "South Carolina",
         "TCU Horned Frogs": "TCU",
         "Tennessee Volunteers": "Tennessee",
         "Texas Longhorns": "Texas",
