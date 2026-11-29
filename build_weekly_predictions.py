@@ -157,6 +157,7 @@ def norm_name(value: str) -> str:
         "Michigan Wolverines": "Michigan",
         "Missouri Tigers": "Missouri",
         "Navy Midshipmen": "Navy",
+        "Nebraska Cornhuskers": "Nebraska",
         "North Texas Mean Green": "North Texas",
         "Notre Dame Fighting Irish": "Notre Dame",
         "UCLA Bruins": "UCLA",
